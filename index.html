@@ -1,0 +1,220 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#121212">
+<title>HisKit</title>
+<link rel="manifest" href="manifest.json"><link rel="icon" href="icon-192.png">
+<style>
+:root{color-scheme:dark;--bg:#121212;--card:#1c1c1c;--ink:#f2f2f2;--mute:#a3a3a3;--a:#39ff14;--b:#fff;--line:#333}
+*{box-sizing:border-box}
+body{margin:0 auto;max-width:860px;padding:16px 14px 90px;background:var(--bg);color:var(--ink);font:16px system-ui,sans-serif}
+h1{margin:0 0 12px;font-size:28px}h2{font-size:18px}
+input,select,textarea,button{font:inherit;color:inherit;background:var(--card);border:1px solid var(--line);border-radius:8px;padding:10px;min-width:0}
+button{cursor:pointer}.main{background:var(--a);border-color:var(--a);color:#121212;font-weight:600}
+h1,h2{color:var(--a)}:focus-visible{outline:2px solid var(--a)}
+form,.grid{display:grid;gap:8px}.grid{grid-template-columns:repeat(auto-fill,minmax(150px,1fr));margin-top:14px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:10px;overflow-wrap:anywhere}
+.card img,.ph{width:100%;aspect-ratio:1;object-fit:cover;border-radius:8px;background:var(--line)}
+.row{display:flex;gap:6px;flex-wrap:wrap;margin:6px 0}.row>*{flex:1}
+table{width:100%;border-collapse:collapse;background:var(--card)}td,th{padding:8px 6px;border-bottom:1px solid var(--line);text-align:right}td:first-child,th:first-child{text-align:left}
+nav{position:fixed;bottom:0;left:0;right:0;display:flex;background:var(--card);border-top:1px solid var(--line);padding:6px}
+nav button{flex:1;border:0}.on{background:var(--a)!important;color:#121212!important}
+svg{width:100%;display:block}text{fill:var(--mute);font-size:10px}
+small{color:var(--mute)}section{display:none}section.show{display:block}
+input,select,textarea{max-width:100%}
+body{padding-bottom:calc(90px + env(safe-area-inset-bottom));padding-top:calc(16px + env(safe-area-inset-top))}
+nav{padding-bottom:calc(6px + env(safe-area-inset-bottom))}nav button{padding:10px 2px;font-size:14px}
+#install{width:100%;margin-bottom:12px}
+</style></head><body>
+<h1>HisKit</h1>
+<button id="install" class="main" hidden>Install HisKit</button>
+
+<section id="products" class="show">
+<form id="pf">
+<input id="name" placeholder="Product name" required>
+<div class="row"><input id="price" type="number" step="0.01" min="0" placeholder="Selling price" required><input id="cost" type="number" step="0.01" min="0" placeholder="Cost per piece" required></div>
+<label>Photo <input id="photo" type="file" accept="image/*"></label>
+<div class="row"><button class="main" id="save">Add product</button><button type="button" id="cancel" hidden>Cancel</button></div>
+</form>
+<div class="grid" id="list"></div>
+</section>
+
+<section id="prices"><h2>Prices and profit per piece</h2><div style="overflow-x:auto"><table id="table"></table></div></section>
+
+<section id="sales"><h2>Type or speak a sale</h2>
+<textarea id="say" rows="2" placeholder="Example: 2 soap, 3 shampoo"></textarea>
+<div class="row"><button type="button" id="mic">🎤 Speak</button><button type="button" class="main" id="check">Check sale</button></div>
+<small id="hint">You can also tap the microphone on your keyboard.</small>
+<div id="preview"></div>
+<h2>Record a sale</h2>
+<form id="sf"><select id="item" required></select>
+<div class="row"><input id="qty" type="number" min="1" step="1" value="1" required><input id="date" type="date" required></div>
+<button class="main">Record sale</button></form>
+<h2>Recent sales</h2><div id="recent"></div></section>
+
+<section id="credit"><h2>Sell on credit</h2>
+<form id="cf"><input id="who" list="names" placeholder="Customer name" required><datalist id="names"></datalist>
+<select id="citem" required></select>
+<div class="row"><input id="cqty" type="number" min="1" step="1" value="1" required><input id="cdate" type="date" required></div>
+<button class="main">Record credit</button></form>
+<h2>Credit records</h2><input id="find" type="search" placeholder="Search customer name" style="width:100%"><div id="owed"></div></section>
+
+<section id="stats">
+<div class="row" id="periods"></div>
+<div class="card"><b id="when"></b><div id="totals"></div></div>
+<h2>Sales and profit over time</h2><small>Green is sales, white is profit. Tap a bar to see that period.</small>
+<div class="card" id="bar"></div>
+<h2>Share by product</h2>
+<div class="row"><select id="metric"><option value="s">Sales</option><option value="p">Profit</option></select></div>
+<div class="card" id="pie"></div>
+<h2>Backup</h2>
+<small id="keep"></small>
+<div class="row"><input id="cur" placeholder="Currency symbol" maxlength="4"><button id="exp">Save backup</button></div>
+<label>Restore backup <input id="imp" type="file" accept=".json"></label>
+</section>
+
+<nav></nav>
+<script>
+const $=id=>document.getElementById(id);
+let db={products:[],sales:[],cur:''},editing=null,period='Day',offset=0,canSave=true;
+try{const raw=localStorage.getItem('hiskit');if(raw)db=JSON.parse(raw)}catch(e){canSave=false;alert('Saved data could not be read. Nothing will be overwritten.')}
+function store(){if(!canSave)return;try{localStorage.setItem('hiskit',JSON.stringify(db))}catch(e){alert('Could not save. Storage may be full or blocked. Save a backup now.')}}
+const esc=s=>String(s).replace(/[&<>"']/g,c=>'&#'+c.charCodeAt(0)+';');
+const money=n=>esc(db.cur)+n.toLocaleString(undefined,{minimumFractionDigits:2,maximumFractionDigits:2});
+const iso=d=>d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0');
+const pic=p=>p.img?`<img src="${esc(p.img)}" alt="">`:'<div class="ph"></div>';
+
+function shrink(file){return new Promise((ok,no)=>{const i=new Image(),u=URL.createObjectURL(file);
+i.onload=()=>{const k=Math.min(1,400/Math.max(i.width,i.height)),c=document.createElement('canvas');c.width=i.width*k;c.height=i.height*k;c.getContext('2d').drawImage(i,0,0,c.width,c.height);URL.revokeObjectURL(u);ok(c.toDataURL('image/jpeg',.7))};
+i.onerror=no;i.src=u})}
+
+$('pf').onsubmit=async e=>{e.preventDefault();
+let img=editing?editing.img:'';
+const f=$('photo').files[0];
+if(f)try{img=await shrink(f)}catch(x){alert('That photo could not be opened. Try a JPG or PNG.');return}
+const p={id:editing?editing.id:Date.now(),name:$('name').value.trim(),price:+$('price').value,cost:+$('cost').value,img};
+if(editing)db.products[db.products.indexOf(editing)]=p;else db.products.push(p);
+reset();store();draw()};
+function reset(){editing=null;$('pf').reset();$('save').textContent='Add product';$('cancel').hidden=true}
+$('cancel').onclick=reset;
+function edit(id){editing=db.products.find(p=>p.id===id);$('name').value=editing.name;$('price').value=editing.price;$('cost').value=editing.cost;$('save').textContent='Save changes';$('cancel').hidden=false;scrollTo(0,0)}
+function del(id){if(confirm('Delete this product? Past sales are kept.')){db.products=db.products.filter(p=>p.id!==id);reset();store();draw()}}
+function unsell(i){if(confirm('Delete this sale?')){db.sales.splice(i,1);store();draw()}}
+
+$('sf').onsubmit=e=>{e.preventDefault();const p=db.products.find(x=>x.id==$('item').value);
+db.sales.push({name:p.name,price:p.price,cost:p.cost,qty:+$('qty').value,date:$('date').value});
+$('qty').value=1;store();draw()};
+
+// start of the period that is n periods after the one containing d
+function start(d,n){const y=d.getFullYear(),m=d.getMonth(),day=d.getDate();
+if(period==='Day')return new Date(y,m,day+n);
+if(period==='Week')return new Date(y,m,day-(d.getDay()+6)%7+7*n);
+if(period==='Month')return new Date(y,m+n,1);
+return new Date(y+n,0,1)}
+function between(a,b){const x=iso(a),y=iso(b);return db.sales.filter(s=>s.date>=x&&s.date<y)}
+const sum=l=>l.reduce((t,s)=>({s:t.s+s.price*s.qty,p:t.p+(s.price-s.cost)*s.qty,q:t.q+s.qty}),{s:0,p:0,q:0});
+const label=d=>period==='Year'?d.getFullYear():period==='Month'?d.toLocaleString(undefined,{month:'short'}):d.getDate()+'/'+(d.getMonth()+1);
+
+function stats(){const now=new Date(),n=period==='Year'?5:period==='Month'?12:7;
+const data=[...Array(n)].map((_,i)=>{const o=i-n+1,a=start(now,o);return{o,a,...sum(between(a,start(now,o+1)))}});
+const max=Math.max(1,...data.map(d=>Math.max(d.s,d.p))),min=Math.min(0,...data.map(d=>d.p)),h=150/(max-min),zero=10+max*h,w=360/n;
+const rect=(x,v,c)=>`<rect x="${x}" y="${v>0?zero-v*h:zero}" width="${w*.35}" height="${Math.abs(v)*h}" fill="var(${c})"/>`;
+$('bar').innerHTML=`<svg viewBox="0 0 360 180"><text x="0" y="9">${money(max)}</text><line x1="0" x2="360" y1="${zero}" y2="${zero}" stroke="var(--line)"/>`+
+data.map((d,i)=>`<g data-o="${d.o}">${rect(i*w+w*.12,d.s,'--a')}${rect(i*w+w*.49,d.p,'--b')}<text x="${i*w+w/2}" y="176" text-anchor="middle">${label(d.a)}</text><rect x="${i*w}" width="${w}" height="180" fill="transparent"/></g>`).join('')+'</svg>';
+const a=start(now,offset),list=between(a,start(now,offset+1)),t=sum(list);
+$('when').textContent=period==='Day'?a.toDateString():period==='Week'?'Week of '+a.toDateString():period==='Month'?a.toLocaleString(undefined,{month:'long',year:'numeric'}):a.getFullYear();
+$('totals').innerHTML=`Sales ${money(t.s)}<br>Profit ${money(t.p)}<br>Pieces sold ${t.q}`;
+pie(list)}
+
+function pie(list){const k=$('metric').value,g=new Map();
+list.forEach(s=>g.set(s.name,(g.get(s.name)||0)+(k==='s'?s.price:s.price-s.cost)*s.qty));
+const items=[...g].filter(x=>x[1]>0).sort((a,b)=>b[1]-a[1]),total=items.reduce((t,x)=>t+x[1],0);
+if(!total){$('pie').textContent='No '+(k==='s'?'sales':'profit')+' in this period.';return}
+let at=0;const col=i=>`hsl(${(110+i*137)%360} 100% 54%)`;
+const stops=items.map((x,i)=>{const from=at;at+=x[1]/total*100;return`${col(i)} ${from}% ${at}%`});
+$('pie').innerHTML=`<div style="width:200px;height:200px;margin:auto;border-radius:50%;background:conic-gradient(${stops})"></div>`+
+items.map((x,i)=>`<div><span style="color:${col(i)}">●</span> ${esc(x[0])}: ${money(x[1])} (${(x[1]/total*100).toFixed(1)}%)</div>`).join('')+
+(k==='p'&&list.some(s=>s.price<s.cost)?'<small>Products with a loss are left out of the pie.</small>':'')}
+
+function draw(){
+$('list').innerHTML=db.products.map(p=>`<div class="card">${pic(p)}<b>${esc(p.name)}</b><div class="row"><button onclick="edit(${+p.id})">Edit</button><button onclick="del(${+p.id})">Delete</button></div></div>`).join('')||'<p>Add your first product above.</p>';
+$('table').innerHTML='<tr><th>Product</th><th>Price</th><th>Cost</th><th>Profit/pc</th><th>Margin</th></tr>'+db.products.map(p=>`<tr><td>${esc(p.name)}</td><td>${money(p.price)}</td><td>${money(p.cost)}</td><td>${money(p.price-p.cost)}</td><td>${p.price?((p.price-p.cost)/p.price*100).toFixed(1)+'%':'-'}</td></tr>`).join('');
+$('item').innerHTML=db.products.map(p=>`<option value="${+p.id}">${esc(p.name)}</option>`).join('')||'<option value="">Add a product first</option>';
+$('recent').innerHTML=db.sales.map((s,i)=>`<div class="row card"><span>${esc(s.date)}<br>${esc(s.name)} × ${+s.qty} = ${money(s.price*s.qty)}${s.who?'<br><small>'+esc(s.who)+(s.paid?', paid':', on credit')+'</small>':''}</span><button style="flex:0" onclick="unsell(${i})">Delete</button></div>`).reverse().slice(0,20).join('')||'<p>No sales yet.</p>';
+$('cur').value=db.cur;credit();stats()}
+function credit(){$('citem').innerHTML=$('item').innerHTML;
+$('names').innerHTML=[...new Set(db.sales.map(s=>s.who).filter(Boolean))].map(n=>`<option value="${esc(n)}">`).join('');
+showCredit()}
+const cents=n=>Math.round(n*100);
+const due=x=>x.paid?0:cents(x.price*x.qty)-(x.got||0);
+let shown=[];
+function showCredit(){const g=new Map();db.sales.forEach(x=>{if(x.who){const k=x.who.toLowerCase();if(!g.has(k))g.set(k,[]);g.get(k).push(x)}});
+const q=$('find').value.trim().toLowerCase(),owe=l=>l.reduce((t,x)=>t+due(x),0);
+const all=[...g.values()].reduce((t,l)=>t+owe(l),0);
+shown=[...g].filter(([k])=>k.includes(q)).map(([,l])=>l.sort((a,b)=>a.date.localeCompare(b.date)));
+$('owed').innerHTML=`<p>Total owed by everyone: <b>${money(all/100)}</b></p>`+(shown.map((l,n)=>{const t=owe(l);
+return`<div class="card" style="margin-bottom:8px"><b>${esc(l[0].who)}: owes ${money(t/100)}</b>`+
+(t?`<div class="row"><input id="pay${n}" type="number" min="0.01" step="0.01" placeholder="Amount received"><button onclick="pay(${n})">Subtract amount</button></div>`:'')+
+l.map(x=>`<p>${esc(x.date)}: ${esc(x.name)} × ${+x.qty} = ${money(x.price*x.qty)}<br><small>${due(x)?'Still owed '+money(due(x)/100):'Paid'}${(x.log||[]).map(e=>'<br>Received '+money(e[1]/100)+' on '+esc(e[0])).join('')}</small></p>`).join('')+
+(l.some(x=>!due(x))?`<button onclick="clearPaid(${n})">Delete paid records</button>`:'')+'</div>'}).join('')||'<p>No matching records.</p>')}
+function pay(n){const l=shown[n],amt=cents(+$('pay'+n).value),t=l.reduce((a,x)=>a+due(x),0);
+if(!(amt>0)||amt>t){alert('Enter an amount above 0 and no more than '+money(t/100)+'.');return}
+if(!confirm('Subtract '+money(amt/100)+' from '+l[0].who+'’s credit?'))return;
+let left=amt;l.forEach(x=>{const d=Math.min(left,due(x));if(!d)return;left-=d;x.got=(x.got||0)+d;(x.log=x.log||[]).push([iso(new Date()),d]);if(x.got>=cents(x.price*x.qty))x.paid=true});
+store();draw()}
+function clearPaid(n){const l=shown[n];if(!confirm('Delete the paid credit records of '+l[0].who+'? The sales stay in your statistics.'))return;
+l.forEach(x=>{if(!due(x)){delete x.who;delete x.paid;delete x.got;delete x.log}});store();draw()}
+$('find').oninput=showCredit;
+$('cf').onsubmit=e=>{e.preventDefault();const p=db.products.find(x=>x.id==$('citem').value),who=$('who').value.trim();if(!p||!who)return;
+db.sales.push({name:p.name,price:p.price,cost:p.cost,qty:+$('cqty').value,date:$('cdate').value,who,paid:false});
+$('who').value='';$('cqty').value=1;store();draw()};
+$('cdate').value=iso(new Date());
+
+['Products','Prices','Sales','Credit','Stats'].forEach((t,i)=>{const b=document.createElement('button');b.textContent=t;if(!i)b.className='on';
+b.onclick=()=>{document.querySelectorAll('section').forEach(s=>s.classList.toggle('show',s.id===t.toLowerCase()));[...b.parentNode.children].forEach(x=>x.classList.toggle('on',x===b));draw();scrollTo(0,0)};document.querySelector('nav').append(b)});
+['Day','Week','Month','Year'].forEach((t,i)=>{const b=document.createElement('button');b.textContent=t;if(!i)b.className='on';
+b.onclick=()=>{period=t;offset=0;[...$('periods').children].forEach(x=>x.classList.toggle('on',x===b));stats()};$('periods').append(b)});
+$('bar').onclick=e=>{const g=e.target.closest('g');if(g){offset=+g.dataset.o;stats()}};
+$('metric').onchange=stats;
+$('cur').onchange=()=>{db.cur=$('cur').value;store();draw()};
+$('exp').onclick=()=>{const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([JSON.stringify(db)],{type:'application/json'}));a.download='hiskit-backup-'+iso(new Date())+'.json';a.click()};
+$('imp').onchange=async e=>{try{const d=JSON.parse(await e.target.files[0].text());if(!Array.isArray(d.products)||!Array.isArray(d.sales))throw 0;
+if(confirm('Replace all current data with this backup?')){db=d;canSave=true;store();draw()}}catch(x){alert('That file is not a HisKit backup.')}e.target.value=''};
+const NUM={a:1,an:1,one:1,two:2,three:3,four:4,five:5,six:6,seven:7,eight:8,nine:9,ten:10,eleven:11,twelve:12,thirteen:13,fourteen:14,fifteen:15,sixteen:16,seventeen:17,eighteen:18,nineteen:19,twenty:20,thirty:30,forty:40,fifty:50,sixty:60,seventy:70,eighty:80,ninety:90};
+const FILL=['sold','sell','i','pc','pcs','piece','pieces','of','x','please'];
+const norm=t=>' '+t.toLowerCase().replace(/[,;\n!?]+|\.(?!\d)/g,' , ').replace(/(\d)\s*(x|pcs?)(?=\s|$)/g,'$1 ').split(/\s+/).filter(Boolean).map(w=>Object.hasOwn(NUM,w)?NUM[w]:w).join(' ').replace(/\b([2-9]0)[ -]([1-9])\b/g,(m,a,b)=>+a+ +b)+' ';
+let pending=[];
+function parse(text){let t=norm(text);const found=[];
+[...db.products].sort((a,b)=>b.name.length-a.name.length).forEach(p=>{const n=norm(p.name).trim().replace(/[.*+?^${}()|[\]\\]/g,'\\$&');
+if(n)t=t.replace(new RegExp(' '+n+'(?:es|s)?(?= )','g'),()=>' §'+(found.push(p)-1))});
+const items=[],bad=[];
+t.split(/ (?:,|and|then) /).forEach(seg=>{const w=seg.trim().split(' ').filter(x=>x&&x!==','&&!FILL.includes(x));
+let qty=null,last=null,first=null;
+w.forEach(x=>{if(/^\d+$/.test(x)){first=first||'num';if(first==='num'){if(qty!==null)bad.push(qty);qty=+x}else if(last&&!last.set){last.qty=+x;last.set=1}else bad.push(x)}
+else if(x[0]==='§'){first=first||'name';last={p:found[x.slice(1)],qty:qty??1};qty=null;items.push(last)}else bad.push(x)});
+if(qty!==null)bad.push(qty)});
+return{items,bad}}
+function check(){const{items,bad}=parse($('say').value),box=$('preview');pending=[];
+if(bad.length||!items.length||items.some(i=>i.qty<1)){box.innerHTML='<p class="card">Nothing recorded. '+(bad.length?'Not understood: '+esc(bad.join(' '))+'. ':'')+'Use your product names, for example “2 soap, 3 shampoo”.</p>';return}
+pending=items;
+box.innerHTML='<div class="card">'+items.map(i=>`<div>${i.qty} × ${esc(i.p.name)} = ${money(i.p.price*i.qty)}</div>`).join('')+`<small>Date: ${esc($('date').value)}</small><div class="row"><button type="button" class="main" onclick="saveSaid()">Record sale</button></div></div>`}
+function saveSaid(){if(!$('date').value){alert('Choose a date in Record a sale first.');return}
+pending.forEach(i=>db.sales.push({name:i.p.name,price:i.p.price,cost:i.p.cost,qty:i.qty,date:$('date').value}));
+pending=[];$('say').value='';$('preview').innerHTML='';store();draw()}
+$('check').onclick=check;
+$('say').oninput=$('date').onchange=()=>{pending=[];$('preview').innerHTML=''};
+const SR=window.SpeechRecognition||window.webkitSpeechRecognition;
+$('mic').onclick=()=>{const fail=()=>{$('hint').textContent='The Speak button isn’t working here. Tap the text box and use your keyboard’s microphone.';$('say').focus()};
+if(!SR)return fail();
+try{const r=new SR();r.lang=navigator.language;
+r.onresult=e=>{$('say').value=e.results[0][0].transcript;check()};
+r.onerror=fail;r.onend=()=>$('mic').textContent='🎤 Speak';r.start();$('mic').textContent='Listening…'}catch(e){fail()}};
+$('date').value=iso(new Date());
+draw();
+let prompter=null;
+addEventListener('beforeinstallprompt',e=>{e.preventDefault();prompter=e;$('install').hidden=false});
+$('install').onclick=async()=>{if(!prompter)return;const p=prompter;prompter=null;$('install').hidden=true;p.prompt();await p.userChoice};
+addEventListener('appinstalled',()=>$('install').hidden=true);
+if('serviceWorker' in navigator)navigator.serviceWorker.register('sw.js').catch(()=>{});
+if(navigator.storage&&navigator.storage.persist)navigator.storage.persist().then(ok=>$('keep').textContent=ok?'Storage is protected from automatic cleanup.':'Storage is not yet protected. Install the app and keep regular backups.');
+</script></body></html>
